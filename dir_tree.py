@@ -4,12 +4,25 @@ Directory Structure Tree Generator
 A command-line tool to generate directory structure diagrams in multiple formats.
 """
 
-import os
 import argparse
 import fnmatch
+import sys
+from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Tuple, Set
+from typing import List, Set, Dict, Any, Optional
+
+
+DEFAULT_EXCLUDE_PATTERNS = [
+    '.git',
+    'node_modules',
+    '__pycache__',
+    '.DS_Store',
+    '*.pyc',
+    '*.pyo',
+    '*.pyd',
+    '__pycache__',
+]
 
 
 class DirectoryTree:
@@ -19,15 +32,25 @@ class DirectoryTree:
         self,
         root_dir: str,
         exclude_patterns: List[str] = None,
+        no_default_excludes: bool = False,
         show_size: bool = False,
         show_mtime: bool = False,
         follow_symlinks: bool = False
     ):
         self.root_dir = Path(root_dir).resolve()
-        self.exclude_patterns = exclude_patterns or []
+        self.no_default_excludes = no_default_excludes
         self.show_size = show_size
         self.show_mtime = show_mtime
         self.follow_symlinks = follow_symlinks
+        
+        self.exclude_patterns: List[str] = []
+        if not no_default_excludes:
+            self.exclude_patterns.extend(DEFAULT_EXCLUDE_PATTERNS)
+        if exclude_patterns:
+            self.exclude_patterns.extend(exclude_patterns)
+        
+        self._visited_paths: Set[Path] = set()
+        self._size_cache: Dict[Path, int] = {}
         
     def _should_exclude(self, path: Path) -> bool:
         """Check if path should be excluded based on patterns."""
@@ -38,38 +61,64 @@ class DirectoryTree:
         return False
     
     def _get_file_info(self, path: Path) -> str:
-        """Get file information string (size, mtime)."""
+        """Get file information string (size, mtime) with proper formatting."""
         info_parts = []
         
         try:
+            stat_result = path.stat()
+            
             if path.is_dir():
                 if self.show_size:
-                    size = self._get_dir_size(path)
+                    size = self._get_dir_size_cached(path)
                     info_parts.append(f"[{self._format_size(size)}]")
             else:
                 if self.show_size:
-                    size = path.stat().st_size
+                    size = stat_result.st_size
                     info_parts.append(f"[{self._format_size(size)}]")
             
             if self.show_mtime:
-                mtime = datetime.fromtimestamp(path.stat().st_mtime)
+                mtime = datetime.fromtimestamp(stat_result.st_mtime)
                 info_parts.append(f"[{mtime.strftime('%Y-%m-%d %H:%M:%S')}]")
         except (PermissionError, OSError):
             info_parts.append("[access denied]")
         
         return " ".join(info_parts)
     
-    def _get_dir_size(self, path: Path) -> int:
-        """Calculate total directory size recursively."""
+    def _get_dir_size_cached(self, path: Path) -> int:
+        """Calculate directory size with caching and cycle protection."""
+        resolved_path = path.resolve()
+        
+        if resolved_path in self._size_cache:
+            return self._size_cache[resolved_path]
+        
+        if resolved_path in self._visited_paths:
+            return 0
+        
+        self._visited_paths.add(resolved_path)
+        
         total = 0
         try:
             for item in path.iterdir():
-                if item.is_file() and not item.is_symlink():
-                    total += item.stat().st_size
-                elif item.is_dir() and (self.follow_symlinks or not item.is_symlink()):
-                    total += self._get_dir_size(item)
+                try:
+                    if item.is_symlink() and not self.follow_symlinks:
+                        continue
+                    if self._should_exclude(item):
+                        continue
+                    
+                    item_resolved = item.resolve()
+                    if item_resolved in self._visited_paths:
+                        continue
+                    
+                    if item.is_file():
+                        total += item.stat().st_size
+                    elif item.is_dir():
+                        total += self._get_dir_size_cached(item)
+                except (PermissionError, OSError):
+                    continue
         except (PermissionError, OSError):
             pass
+        
+        self._size_cache[resolved_path] = total
         return total
     
     def _format_size(self, size: int) -> str:
@@ -80,9 +129,58 @@ class DirectoryTree:
             size /= 1024.0
         return f"{size:.1f} PB"
     
+    def _safe_resolve(self, path: Path) -> Optional[Path]:
+        """Safely resolve path, checking for cycles."""
+        try:
+            if path.is_symlink():
+                if not self.follow_symlinks:
+                    return None
+                resolved = path.resolve()
+            else:
+                resolved = path.resolve()
+            
+            if resolved in self._visited_paths:
+                return None
+            return resolved
+        except (OSError, ValueError):
+            return None
+    
+    def _get_sorted_children(self, current_dir: Path) -> List[Path]:
+        """Get sorted directory children, excluding filtered items and checking for cycles."""
+        try:
+            children = list(current_dir.iterdir())
+        except (PermissionError, OSError):
+            return []
+        
+        filtered = []
+        for item in children:
+            if self._should_exclude(item):
+                continue
+            
+            if item.is_symlink():
+                if not self.follow_symlinks:
+                    filtered.append(item)
+                    continue
+                try:
+                    resolved = item.resolve()
+                    if resolved in self._visited_paths:
+                        continue
+                except (OSError, ValueError):
+                    continue
+            
+            filtered.append(item)
+        
+        filtered.sort(key=lambda x: (not x.is_dir(), x.name.lower()))
+        return filtered
+    
     def generate_text_tree(self) -> str:
         """Generate ASCII text tree representation."""
+        self._visited_paths.clear()
+        self._size_cache.clear()
+        
         lines = [str(self.root_dir)]
+        self._visited_paths.add(self.root_dir)
+        
         self._generate_text_tree_recursive(self.root_dir, "", lines)
         return "\n".join(lines)
     
@@ -93,13 +191,7 @@ class DirectoryTree:
         lines: List[str]
     ):
         """Recursive helper for text tree generation."""
-        try:
-            items = sorted(current_dir.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
-        except (PermissionError, OSError):
-            lines.append(f"{prefix}└── [access denied]")
-            return
-        
-        filtered_items = [item for item in items if not self._should_exclude(item)]
+        filtered_items = self._get_sorted_children(current_dir)
         
         for i, item in enumerate(filtered_items):
             is_last = i == len(filtered_items) - 1
@@ -112,13 +204,21 @@ class DirectoryTree:
             
             lines.append(f"{prefix}{connector}{name_str}")
             
-            if item.is_dir() and (self.follow_symlinks or not item.is_symlink()):
-                extension = "    " if is_last else "│   "
-                self._generate_text_tree_recursive(item, prefix + extension, lines)
+            if item.is_dir():
+                resolved = self._safe_resolve(item)
+                if resolved:
+                    self._visited_paths.add(resolved)
+                    extension = "    " if is_last else "│   "
+                    self._generate_text_tree_recursive(item, prefix + extension, lines)
     
     def generate_markdown_list(self) -> str:
         """Generate Markdown nested list representation."""
+        self._visited_paths.clear()
+        self._size_cache.clear()
+        
         lines = [f"- **{self.root_dir.name}/**"]
+        self._visited_paths.add(self.root_dir)
+        
         self._generate_markdown_recursive(self.root_dir, "  ", lines)
         return "\n".join(lines)
     
@@ -129,13 +229,7 @@ class DirectoryTree:
         lines: List[str]
     ):
         """Recursive helper for markdown list generation."""
-        try:
-            items = sorted(current_dir.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
-        except (PermissionError, OSError):
-            lines.append(f"{indent}- [access denied]")
-            return
-        
-        filtered_items = [item for item in items if not self._should_exclude(item)]
+        filtered_items = self._get_sorted_children(current_dir)
         
         for item in filtered_items:
             info = self._get_file_info(item)
@@ -150,11 +244,17 @@ class DirectoryTree:
             
             lines.append(f"{indent}- {name_str}")
             
-            if item.is_dir() and (self.follow_symlinks or not item.is_symlink()):
-                self._generate_markdown_recursive(item, indent + "  ", lines)
+            if item.is_dir():
+                resolved = self._safe_resolve(item)
+                if resolved:
+                    self._visited_paths.add(resolved)
+                    self._generate_markdown_recursive(item, indent + "  ", lines)
     
     def generate_graphviz_dot(self) -> str:
-        """Generate Graphviz DOT representation."""
+        """Generate Graphviz DOT representation with deterministic ordering."""
+        self._visited_paths.clear()
+        self._size_cache.clear()
+        
         lines = [
             "digraph DirectoryTree {",
             "    rankdir=TB;",
@@ -165,61 +265,50 @@ class DirectoryTree:
         ]
         
         node_counter = 1
-        node_map = {self.root_dir: 0}
+        node_map: Dict[Path, int] = {self.root_dir: 0}
+        self._visited_paths.add(self.root_dir)
         
-        node_counter = self._generate_graphviz_recursive(
-            self.root_dir, node_counter, node_map, lines
-        )
+        queue = deque([(self.root_dir, 0)])
+        
+        while queue:
+            current_dir, parent_id = queue.popleft()
+            
+            filtered_items = self._get_sorted_children(current_dir)
+            
+            for item in filtered_items:
+                info = self._get_file_info(item)
+                
+                if item.is_dir():
+                    label = f"{item.name}/"
+                    fillcolor = "#e6f3ff"
+                else:
+                    label = item.name
+                    fillcolor = "#ffffff"
+                
+                if info:
+                    label = f"{label}\\n{info}"
+                
+                node_id = node_counter
+                node_counter += 1
+                node_map[item] = node_id
+                
+                lines.append(
+                    f'    node{node_id} [label="{self._escape_dot_label(label)}", fillcolor="{fillcolor}"];'
+                )
+                lines.append(f'    node{parent_id} -> node{node_id};')
+                
+                if item.is_dir():
+                    resolved = self._safe_resolve(item)
+                    if resolved:
+                        self._visited_paths.add(resolved)
+                        queue.append((item, node_id))
         
         lines.append("}")
         return "\n".join(lines)
     
-    def _generate_graphviz_recursive(
-        self, 
-        current_dir: Path, 
-        node_counter: int, 
-        node_map: dict, 
-        lines: List[str]
-    ) -> int:
-        """Recursive helper for graphviz DOT generation."""
-        try:
-            items = sorted(current_dir.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
-        except (PermissionError, OSError):
-            return node_counter
-        
-        filtered_items = [item for item in items if not self._should_exclude(item)]
-        parent_id = node_map[current_dir]
-        
-        for item in filtered_items:
-            info = self._get_file_info(item)
-            
-            if item.is_dir():
-                label = f"{item.name}/"
-                fillcolor = "#e6f3ff"
-            else:
-                label = item.name
-                fillcolor = "#ffffff"
-            
-            if info:
-                label = f"{label}\\n{info}"
-            
-            node_id = node_counter
-            node_counter += 1
-            node_map[item] = node_id
-            
-            lines.append(
-                f'    node{node_id} [label="{self._escape_dot_label(label)}", fillcolor="{fillcolor}"];'
-            )
-            lines.append(f'    node{parent_id} -> node{node_id};')
-            
-            if item.is_dir() and (self.follow_symlinks or not item.is_symlink()):
-                node_counter = self._generate_graphviz_recursive(item, node_counter, node_map, lines)
-        
-        return node_counter
-    
     def _escape_dot_label(self, label: str) -> str:
         """Escape special characters for DOT labels."""
-        return label.replace('"', '\\"').replace('\n', '\\n')
+        return label.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
 
 
 def main():
@@ -227,19 +316,27 @@ def main():
     parser = argparse.ArgumentParser(
         description="Generate directory structure diagrams in multiple formats.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
+        epilog=f"""
+Default exclude patterns: {', '.join(DEFAULT_EXCLUDE_PATTERNS)}
+
 Examples:
-  # Generate text tree
+  # Generate text tree (default)
   python dir_tree.py /path/to/directory
   
-  # Generate markdown list with size info
-  python dir_tree.py /path/to/directory -f markdown -s
+  # Generate markdown list with size and mtime
+  python dir_tree.py /path/to/directory -f markdown -s -m
   
-  # Generate graphviz DOT with custom excludes
-  python dir_tree.py /path/to/directory -f dot -e .git -e node_modules -e "*.pyc"
+  # Generate graphviz DOT
+  python dir_tree.py /path/to/directory -f dot -o tree.dot
   
-  # Full output with all info
-  python dir_tree.py /path/to/directory -f text -s -m -e .git -e __pycache__
+  # Add custom excludes (appended to defaults)
+  python dir_tree.py /path/to/directory -e "*.log" -e "temp*"
+  
+  # Disable default excludes, use only custom excludes
+  python dir_tree.py /path/to/directory --no-default -e "*.pyc"
+  
+  # Follow symbolic links (with cycle protection)
+  python dir_tree.py /path/to/directory -l
         """
     )
     
@@ -259,13 +356,19 @@ Examples:
         "-e", "--exclude",
         action="append",
         default=[],
-        help="Exclude patterns (can be used multiple times). Supports glob patterns like '*.log', '.git', 'node_modules'"
+        help="Exclude patterns (appended to defaults, can be used multiple times). Supports glob patterns"
+    )
+    
+    parser.add_argument(
+        "--no-default",
+        action="store_true",
+        help="Disable default exclude patterns. Use with -e to specify only your own excludes"
     )
     
     parser.add_argument(
         "-s", "--size",
         action="store_true",
-        help="Show file/directory sizes"
+        help="Show file/directory sizes (cached for performance)"
     )
     
     parser.add_argument(
@@ -277,15 +380,13 @@ Examples:
     parser.add_argument(
         "-l", "--follow-symlinks",
         action="store_true",
-        help="Follow symbolic links (use with caution to avoid cycles)"
+        help="Follow symbolic links (with automatic cycle detection)"
     )
     
     parser.add_argument(
         "-o", "--output",
         help="Write output to file instead of stdout"
     )
-    
-    import sys
     
     args = parser.parse_args()
     
@@ -298,12 +399,10 @@ Examples:
         print(f"Error: '{args.directory}' is not a directory.", file=sys.stderr)
         return 1
     
-    default_excludes = ['.git', 'node_modules', '__pycache__', '.DS_Store', '*.pyc', '*.pyo', '*.pyd']
-    exclude_patterns = args.exclude if args.exclude else default_excludes
-    
     tree = DirectoryTree(
         root_dir=args.directory,
-        exclude_patterns=exclude_patterns,
+        exclude_patterns=args.exclude,
+        no_default_excludes=args.no_default,
         show_size=args.size,
         show_mtime=args.mtime,
         follow_symlinks=args.follow_symlinks
@@ -334,4 +433,4 @@ Examples:
 
 
 if __name__ == "__main__":
-    exit(main())
+    sys.exit(main())

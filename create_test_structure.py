@@ -3,17 +3,16 @@
 Create complex test directory structure for testing the directory tree generator.
 """
 
+import json
 import os
 import time
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import Dict, Any
 
 
 def create_test_structure(base_path: Path) -> Dict[str, Any]:
     """
     Create a complex test directory structure.
-    
-    Returns a dictionary describing the expected structure for verification.
     """
     structure = {
         "name": base_path.name,
@@ -22,7 +21,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         "children": []
     }
     
-    # Level 1: Create top-level directories
     dirs_level1 = [
         "src",
         "tests",
@@ -31,7 +29,9 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         ".git",
         "assets",
         "config",
-        "logs"
+        "logs",
+        "special_chars",
+        "symlink_test",
     ]
     
     for dir_name in dirs_level1:
@@ -46,14 +46,13 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         }
         structure["children"].append(dir_info)
     
-    # Create files in root
     root_files = [
         ("README.md", "# Project\n\nThis is a test project."),
         ("setup.py", "from setuptools import setup\n\nsetup()"),
         (".gitignore", "node_modules/\n*.pyc\n__pycache__/"),
         ("package.json", '{"name": "test", "version": "1.0.0"}'),
         ("main.py", "print('Hello World')\n"),
-        ("config.yaml", "setting: value\n")
+        ("config.yaml", "setting: value\n"),
     ]
     
     for file_name, content in root_files:
@@ -68,18 +67,10 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         }
         structure["children"].append(file_info)
     
-    # src directory - deeper nested structure
     src_path = base_path / "src"
     src_children = []
     
-    # src subdirectories
-    src_subdirs = [
-        "utils",
-        "models",
-        "views",
-        "controllers",
-        "__pycache__"
-    ]
+    src_subdirs = ["utils", "models", "views", "controllers", "__pycache__"]
     
     for subdir in src_subdirs:
         subdir_path = src_path / subdir
@@ -93,7 +84,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         }
         src_children.append(subdir_info)
     
-    # src files
     src_files = [
         ("__init__.py", ""),
         ("app.py", "from .utils import helper\n\ndef run():\n    helper()\n"),
@@ -112,7 +102,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         }
         src_children.append(file_info)
     
-    # src/utils directory
     utils_path = src_path / "utils"
     utils_children = []
     
@@ -135,13 +124,11 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         }
         utils_children.append(file_info)
     
-    # Add utils children to src/utils
     for child in src_children:
         if child["name"] == "utils":
             child["children"] = utils_children
             break
     
-    # src/models directory
     models_path = src_path / "models"
     models_children = []
     
@@ -164,13 +151,11 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         }
         models_children.append(file_info)
     
-    # Add models children
     for child in src_children:
         if child["name"] == "models":
             child["children"] = models_children
             break
     
-    # src/__pycache__ directory - with .pyc files
     pycache_path = src_path / "__pycache__"
     pycache_files = [
         ("app.cpython-39.pyc", b"\x00\x01\x02\x03"),
@@ -181,13 +166,11 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         file_path = pycache_path / file_name
         file_path.write_bytes(content)
     
-    # Update src children in structure
     for child in structure["children"]:
         if child["name"] == "src":
             child["children"] = src_children
             break
     
-    # tests directory
     tests_path = base_path / "tests"
     tests_children = []
     
@@ -215,7 +198,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
             child["children"] = tests_children
             break
     
-    # docs directory
     docs_path = base_path / "docs"
     docs_children = []
     
@@ -238,7 +220,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         }
         docs_children.append(file_info)
     
-    # docs subdirectory: images
     images_path = docs_path / "images"
     images_path.mkdir(parents=True, exist_ok=True)
     
@@ -272,7 +253,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
             child["children"] = docs_children
             break
     
-    # node_modules directory (should be excluded by default)
     node_modules_path = base_path / "node_modules"
     nm_children = []
     
@@ -310,7 +290,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
             child["children"] = nm_children
             break
     
-    # .git directory (should be excluded)
     git_path = base_path / ".git"
     git_path.mkdir(parents=True, exist_ok=True)
     
@@ -331,7 +310,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
             "size": len(content)
         })
     
-    # .git/objects directory
     objects_path = git_path / "objects"
     objects_path.mkdir(parents=True, exist_ok=True)
     git_children.append({
@@ -346,11 +324,9 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
             child["children"] = git_children
             break
     
-    # assets directory
     assets_path = base_path / "assets"
     assets_children = []
     
-    # assets/css
     css_path = assets_path / "css"
     css_path.mkdir(parents=True, exist_ok=True)
     
@@ -378,7 +354,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
         "children": css_children
     })
     
-    # assets/js
     js_path = assets_path / "js"
     js_path.mkdir(parents=True, exist_ok=True)
     
@@ -411,7 +386,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
             child["children"] = assets_children
             break
     
-    # config directory
     config_path = base_path / "config"
     config_children = []
     
@@ -437,7 +411,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
             child["children"] = config_children
             break
     
-    # logs directory with log files
     logs_path = base_path / "logs"
     logs_children = []
     
@@ -464,7 +437,6 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
             child["children"] = logs_children
             break
     
-    # Add some files with different extensions for pattern testing
     extra_files = [
         (base_path / "temp.bak", "backup content"),
         (base_path / "data.tmp", "temporary data"),
@@ -482,20 +454,154 @@ def create_test_structure(base_path: Path) -> Dict[str, Any]:
             "size": len(content)
         })
     
+    special_chars_path = base_path / "special_chars"
+    special_children = []
+    
+    special_files = [
+        ("file with spaces.txt", "content"),
+        ("file[with]brackets.txt", "content"),
+        ("file_with_[brackets].txt", "content"),
+        ("file-with-dashes.txt", "content"),
+        ("file_with_underscores.txt", "content"),
+        ("file.with.dots.txt", "content"),
+        ("[start_bracket].txt", "content"),
+        ("end_bracket[].txt", "content"),
+        ("test [info] file.txt", "content"),
+        ("[dir_test]", "content"),
+    ]
+    
+    for file_name, content in special_files:
+        file_path = special_chars_path / file_name
+        file_path.write_text(content, encoding='utf-8')
+        
+        special_children.append({
+            "name": file_name,
+            "path": str(file_path),
+            "type": "file",
+            "size": len(content)
+        })
+    
+    special_subdirs = [
+        "dir with spaces",
+        "dir[with]brackets",
+    ]
+    
+    for subdir_name in special_subdirs:
+        subdir_path = special_chars_path / subdir_name
+        subdir_path.mkdir(parents=True, exist_ok=True)
+        
+        nested_file = subdir_path / "nested.txt"
+        nested_file.write_text("nested content", encoding='utf-8')
+        
+        special_children.append({
+            "name": subdir_name,
+            "path": str(subdir_path),
+            "type": "directory",
+            "children": [{
+                "name": "nested.txt",
+                "path": str(nested_file),
+                "type": "file",
+                "size": len("nested content")
+            }]
+        })
+    
+    for child in structure["children"]:
+        if child["name"] == "special_chars":
+            child["children"] = special_children
+            break
+    
+    symlink_test_path = base_path / "symlink_test"
+    
+    actual_dir = symlink_test_path / "actual_dir"
+    actual_dir.mkdir(parents=True, exist_ok=True)
+    
+    actual_file = actual_dir / "file.txt"
+    actual_file.write_text("actual content", encoding='utf-8')
+    
     return structure
+
+
+def create_symlink_cycle_structure(base_path: Path):
+    """
+    Create a structure with symbolic link cycles for testing cycle detection.
+    On Windows, this requires administrator privileges, so we skip if it fails.
+    """
+    symlink_dir = base_path / "symlink_cycle_test"
+    
+    try:
+        symlink_dir.mkdir(parents=True, exist_ok=True)
+        
+        dir_a = symlink_dir / "dir_a"
+        dir_a.mkdir(parents=True, exist_ok=True)
+        
+        dir_b = symlink_dir / "dir_b"
+        dir_b.mkdir(parents=True, exist_ok=True)
+        
+        normal_file = dir_a / "normal.txt"
+        normal_file.write_text("normal file", encoding='utf-8')
+        
+        try:
+            link_to_b = dir_a / "link_to_b"
+            if not link_to_b.exists():
+                os.symlink(dir_b, link_to_b)
+            
+            link_to_a = dir_b / "link_to_a"
+            if not link_to_a.exists():
+                os.symlink(dir_a, link_to_a)
+            
+            link_self = symlink_dir / "link_self"
+            if not link_self.exists():
+                os.symlink(symlink_dir, link_self)
+            
+            file_link = symlink_dir / "file_link.txt"
+            if not file_link.exists():
+                os.symlink(normal_file, file_link)
+            
+            print("Created symlink cycle test structure")
+            return True
+        except OSError as e:
+            print(f"Warning: Could not create symbolic links (may need admin privileges): {e}")
+            return False
+            
+    except Exception as e:
+        print(f"Warning: Could not create symlink test structure: {e}")
+        return False
+
+
+def create_large_directory_structure(base_path: Path, num_files: int = 100):
+    """
+    Create a directory structure with many files for performance testing.
+    """
+    large_dir = base_path / "large_dir"
+    large_dir.mkdir(parents=True, exist_ok=True)
+    
+    for i in range(num_files):
+        file_path = large_dir / f"file_{i:04d}.txt"
+        file_path.write_text(f"Content for file {i}\n", encoding='utf-8')
+    
+    subdirs = ["subdir_1", "subdir_2", "subdir_3"]
+    for subdir in subdirs:
+        subdir_path = large_dir / subdir
+        subdir_path.mkdir(parents=True, exist_ok=True)
+        
+        for i in range(10):
+            file_path = subdir_path / f"nested_{i}.txt"
+            file_path.write_text(f"Nested content {i}\n", encoding='utf-8')
+    
+    print(f"Created large directory with {num_files + 30} files")
 
 
 def main():
     """Create the test structure and save the expected structure to JSON."""
-    import json
-    
     base_dir = Path(__file__).parent / "test_structure"
     base_dir.mkdir(parents=True, exist_ok=True)
     
     print(f"Creating test structure in: {base_dir}")
     structure = create_test_structure(base_dir)
     
-    # Save expected structure for verification
+    create_symlink_cycle_structure(base_dir)
+    create_large_directory_structure(base_dir, num_files=200)
+    
     structure_file = Path(__file__).parent / "expected_structure.json"
     with open(structure_file, 'w', encoding='utf-8') as f:
         json.dump(structure, f, indent=2, ensure_ascii=False)
