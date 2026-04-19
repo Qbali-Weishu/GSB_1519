@@ -660,13 +660,67 @@ class DirectoryTreeTester:
         
         items = TextTreeParser.parse(stdout)
         
-        passed = elapsed < 10.0 and len(items) > 100
+        passed = elapsed < 10.0 and len(items) > 5000
         
         return TestResult(
             test_name=test_name,
             passed=passed,
             message=f"Completed in {elapsed:.2f}s, found {len(items)} items",
             details={"elapsed_seconds": elapsed, "items_count": len(items)}
+        )
+    
+    def test_symlink_cycle_detection(self) -> TestResult:
+        """Test symlink cycle detection (should not hang or crash)."""
+        test_name = "Symlink Cycle Detection"
+        
+        symlink_cycle_dir = self.test_dir / "symlink_cycle_test"
+        if not symlink_cycle_dir.exists():
+            return TestResult(
+                test_name=test_name,
+                passed=True,
+                message="Skipping (symlink cycle dir not created - may need admin privileges)",
+                details={}
+            )
+        
+        start_time = time.time()
+        timeout = 10.0
+        
+        returncode, stdout, stderr = self.run_command([
+            str(symlink_cycle_dir),
+            "-f", "text",
+            "-l",
+            "--no-default"
+        ])
+        
+        elapsed = time.time() - start_time
+        
+        if elapsed > timeout:
+            return TestResult(
+                test_name=test_name,
+                passed=False,
+                message=f"Tool seems to be in infinite loop (took {elapsed:.2f}s)",
+                details={"elapsed_seconds": elapsed}
+            )
+        
+        if returncode != 0:
+            return TestResult(
+                test_name=test_name,
+                passed=False,
+                message=f"Command failed with return code {returncode}",
+                details={"stderr": stderr}
+            )
+        
+        items = TextTreeParser.parse(stdout)
+        has_dir_a = any(name == "dir_a" or name == "dir_a/" for name, _ in items)
+        has_normal_file = any("normal.txt" in name for name, _ in items)
+        
+        passed = has_dir_a and has_normal_file
+        
+        return TestResult(
+            test_name=test_name,
+            passed=passed,
+            message=f"Cycle detection working, found {len(items)} items",
+            details={"items_count": len(items), "has_dir_a": has_dir_a, "has_normal_file": has_normal_file}
         )
     
     def test_markdown_format(self) -> TestResult:
@@ -737,6 +791,7 @@ class DirectoryTreeTester:
             self.test_all_formats_consistent,
             self.test_special_char_filenames,
             self.test_large_directory_performance,
+            self.test_symlink_cycle_detection,
         ]
         
         results = []

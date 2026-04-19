@@ -600,7 +600,7 @@ def main():
     structure = create_test_structure(base_dir)
     
     create_symlink_cycle_structure(base_dir)
-    create_large_directory_structure(base_dir, num_files=200)
+    create_large_directory_structure(base_dir, num_files=6000)
     
     structure_file = Path(__file__).parent / "expected_structure.json"
     with open(structure_file, 'w', encoding='utf-8') as f:

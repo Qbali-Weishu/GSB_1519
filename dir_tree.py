@@ -10,7 +10,7 @@ import sys
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import List, Set, Dict, Any, Optional
+from typing import List, Set, Dict, Any, Optional, Tuple
 
 
 DEFAULT_EXCLUDE_PATTERNS = [
@@ -21,7 +21,6 @@ DEFAULT_EXCLUDE_PATTERNS = [
     '*.pyc',
     '*.pyo',
     '*.pyd',
-    '__pycache__',
 ]
 
 
@@ -174,81 +173,76 @@ class DirectoryTree:
         return filtered
     
     def generate_text_tree(self) -> str:
-        """Generate ASCII text tree representation."""
+        """Generate ASCII text tree representation (iterative implementation)."""
         self._visited_paths.clear()
         self._size_cache.clear()
         
-        lines = [str(self.root_dir)]
+        lines = [f"{self.root_dir}/"]
         self._visited_paths.add(self.root_dir)
         
-        self._generate_text_tree_recursive(self.root_dir, "", lines)
+        stack: List[Tuple[Path, str, bool]] = [(self.root_dir, "", True)]
+        
+        while stack:
+            current_dir, prefix, is_first = stack.pop()
+            
+            filtered_items = self._get_sorted_children(current_dir)
+            
+            for i, item in enumerate(filtered_items):
+                is_last = i == len(filtered_items) - 1
+                connector = "└── " if is_last else "├── "
+                
+                info = self._get_file_info(item)
+                name_str = f"{item.name}/" if item.is_dir() else item.name
+                if info:
+                    name_str = f"{name_str} {info}"
+                
+                lines.append(f"{prefix}{connector}{name_str}")
+                
+                if item.is_dir():
+                    resolved = self._safe_resolve(item)
+                    if resolved:
+                        self._visited_paths.add(resolved)
+                        extension = "    " if is_last else "│   "
+                        stack.append((item, prefix + extension, False))
+        
         return "\n".join(lines)
     
-    def _generate_text_tree_recursive(
-        self, 
-        current_dir: Path, 
-        prefix: str, 
-        lines: List[str]
-    ):
-        """Recursive helper for text tree generation."""
-        filtered_items = self._get_sorted_children(current_dir)
-        
-        for i, item in enumerate(filtered_items):
-            is_last = i == len(filtered_items) - 1
-            connector = "└── " if is_last else "├── "
-            
-            info = self._get_file_info(item)
-            name_str = f"{item.name}/" if item.is_dir() else item.name
-            if info:
-                name_str = f"{name_str} {info}"
-            
-            lines.append(f"{prefix}{connector}{name_str}")
-            
-            if item.is_dir():
-                resolved = self._safe_resolve(item)
-                if resolved:
-                    self._visited_paths.add(resolved)
-                    extension = "    " if is_last else "│   "
-                    self._generate_text_tree_recursive(item, prefix + extension, lines)
-    
     def generate_markdown_list(self) -> str:
-        """Generate Markdown nested list representation."""
+        """Generate Markdown nested list representation (iterative implementation)."""
         self._visited_paths.clear()
         self._size_cache.clear()
         
         lines = [f"- **{self.root_dir.name}/**"]
         self._visited_paths.add(self.root_dir)
         
-        self._generate_markdown_recursive(self.root_dir, "  ", lines)
-        return "\n".join(lines)
-    
-    def _generate_markdown_recursive(
-        self, 
-        current_dir: Path, 
-        indent: str, 
-        lines: List[str]
-    ):
-        """Recursive helper for markdown list generation."""
-        filtered_items = self._get_sorted_children(current_dir)
+        stack: List[Tuple[Path, str]] = [(self.root_dir, "  ")]
         
-        for item in filtered_items:
-            info = self._get_file_info(item)
+        while stack:
+            current_dir, indent = stack.pop()
             
-            if item.is_dir():
-                name_str = f"**{item.name}/**"
-            else:
-                name_str = item.name
+            filtered_items = self._get_sorted_children(current_dir)
             
-            if info:
-                name_str = f"{name_str} {info}"
-            
-            lines.append(f"{indent}- {name_str}")
-            
-            if item.is_dir():
-                resolved = self._safe_resolve(item)
-                if resolved:
-                    self._visited_paths.add(resolved)
-                    self._generate_markdown_recursive(item, indent + "  ", lines)
+            for i in range(len(filtered_items) - 1, -1, -1):
+                item = filtered_items[i]
+                info = self._get_file_info(item)
+                
+                if item.is_dir():
+                    name_str = f"**{item.name}/**"
+                else:
+                    name_str = item.name
+                
+                if info:
+                    name_str = f"{name_str} {info}"
+                
+                lines.append(f"{indent}- {name_str}")
+                
+                if item.is_dir():
+                    resolved = self._safe_resolve(item)
+                    if resolved:
+                        self._visited_paths.add(resolved)
+                        stack.append((item, indent + "  "))
+        
+        return "\n".join(lines)
     
     def generate_graphviz_dot(self) -> str:
         """Generate Graphviz DOT representation with deterministic ordering."""
