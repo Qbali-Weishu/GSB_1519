@@ -571,13 +571,18 @@ def create_symlink_cycle_structure(base_path: Path):
 def create_large_directory_structure(base_path: Path, num_files: int = 100):
     """
     Create a directory structure with many files for performance testing.
+    Each file is only 1 byte to minimize disk usage.
     """
+    import shutil
+    
     large_dir = base_path / "large_dir"
+    if large_dir.exists():
+        shutil.rmtree(large_dir)
     large_dir.mkdir(parents=True, exist_ok=True)
     
     for i in range(num_files):
-        file_path = large_dir / f"file_{i:04d}.txt"
-        file_path.write_text(f"Content for file {i}\n", encoding='utf-8')
+        file_path = large_dir / f"file_{i:06d}.txt"
+        file_path.write_bytes(b"x")
     
     subdirs = ["subdir_1", "subdir_2", "subdir_3"]
     for subdir in subdirs:
@@ -586,9 +591,9 @@ def create_large_directory_structure(base_path: Path, num_files: int = 100):
         
         for i in range(10):
             file_path = subdir_path / f"nested_{i}.txt"
-            file_path.write_text(f"Nested content {i}\n", encoding='utf-8')
+            file_path.write_bytes(b"x")
     
-    print(f"Created large directory with {num_files + 30} files")
+    print(f"Created large directory with {num_files + 30} files (1 byte each)")
 
 
 def main():
@@ -600,7 +605,7 @@ def main():
     structure = create_test_structure(base_dir)
     
     create_symlink_cycle_structure(base_dir)
-    create_large_directory_structure(base_dir, num_files=6000)
+    create_large_directory_structure(base_dir, num_files=50000)
     
     structure_file = Path(__file__).parent / "expected_structure.json"
     with open(structure_file, 'w', encoding='utf-8') as f:

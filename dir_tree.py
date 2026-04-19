@@ -68,7 +68,8 @@ class DirectoryTree:
             
             if path.is_dir():
                 if self.show_size:
-                    size = self._get_dir_size_cached(path)
+                    size_visited: Set[Path] = set()
+                    size = self._get_dir_size_cached(path, size_visited)
                     info_parts.append(f"[{self._format_size(size)}]")
             else:
                 if self.show_size:
@@ -83,17 +84,20 @@ class DirectoryTree:
         
         return " ".join(info_parts)
     
-    def _get_dir_size_cached(self, path: Path) -> int:
-        """Calculate directory size with caching and cycle protection."""
+    def _get_dir_size_cached(self, path: Path, size_visited: Set[Path]) -> int:
+        """Calculate directory size with caching and cycle protection.
+        
+        Uses separate size_visited set to avoid interfering with traversal.
+        """
         resolved_path = path.resolve()
         
         if resolved_path in self._size_cache:
             return self._size_cache[resolved_path]
         
-        if resolved_path in self._visited_paths:
+        if resolved_path in size_visited:
             return 0
         
-        self._visited_paths.add(resolved_path)
+        size_visited.add(resolved_path)
         
         total = 0
         try:
@@ -105,13 +109,13 @@ class DirectoryTree:
                         continue
                     
                     item_resolved = item.resolve()
-                    if item_resolved in self._visited_paths:
+                    if item_resolved in size_visited:
                         continue
                     
                     if item.is_file():
                         total += item.stat().st_size
                     elif item.is_dir():
-                        total += self._get_dir_size_cached(item)
+                        total += self._get_dir_size_cached(item, size_visited)
                 except (PermissionError, OSError):
                     continue
         except (PermissionError, OSError):
@@ -180,30 +184,41 @@ class DirectoryTree:
         lines = [f"{self.root_dir}/"]
         self._visited_paths.add(self.root_dir)
         
-        stack: List[Tuple[Path, str, bool]] = [(self.root_dir, "", True)]
+        stack: List[Tuple[Path, str]] = []
+        
+        initial_children = self._get_sorted_children(self.root_dir)
+        
+        for i in range(len(initial_children) - 1, -1, -1):
+            item = initial_children[i]
+            is_last = i == len(initial_children) - 1
+            stack.append((item, "", is_last))
         
         while stack:
-            current_dir, prefix, is_first = stack.pop()
+            item, parent_prefix, is_last = stack.pop()
             
-            filtered_items = self._get_sorted_children(current_dir)
+            connector = "└── " if is_last else "├── "
             
-            for i, item in enumerate(filtered_items):
-                is_last = i == len(filtered_items) - 1
-                connector = "└── " if is_last else "├── "
-                
-                info = self._get_file_info(item)
-                name_str = f"{item.name}/" if item.is_dir() else item.name
-                if info:
-                    name_str = f"{name_str} {info}"
-                
-                lines.append(f"{prefix}{connector}{name_str}")
-                
-                if item.is_dir():
-                    resolved = self._safe_resolve(item)
-                    if resolved:
-                        self._visited_paths.add(resolved)
+            info = self._get_file_info(item)
+            name_str = f"{item.name}/" if item.is_dir() else item.name
+            if info:
+                name_str = f"{name_str} {info}"
+            
+            lines.append(f"{parent_prefix}{connector}{name_str}")
+            
+            if item.is_dir():
+                resolved = self._safe_resolve(item)
+                if resolved:
+                    self._visited_paths.add(resolved)
+                    
+                    children = self._get_sorted_children(item)
+                    if children:
                         extension = "    " if is_last else "│   "
-                        stack.append((item, prefix + extension, False))
+                        new_prefix = parent_prefix + extension
+                        
+                        for i in range(len(children) - 1, -1, -1):
+                            child = children[i]
+                            child_is_last = i == len(children) - 1
+                            stack.append((child, new_prefix, child_is_last))
         
         return "\n".join(lines)
     
@@ -215,32 +230,39 @@ class DirectoryTree:
         lines = [f"- **{self.root_dir.name}/**"]
         self._visited_paths.add(self.root_dir)
         
-        stack: List[Tuple[Path, str]] = [(self.root_dir, "  ")]
+        stack: List[Tuple[Path, str]] = []
+        
+        initial_children = self._get_sorted_children(self.root_dir)
+        
+        for i in range(len(initial_children) - 1, -1, -1):
+            stack.append((initial_children[i], "  "))
         
         while stack:
-            current_dir, indent = stack.pop()
+            item, indent = stack.pop()
             
-            filtered_items = self._get_sorted_children(current_dir)
+            info = self._get_file_info(item)
             
-            for i in range(len(filtered_items) - 1, -1, -1):
-                item = filtered_items[i]
-                info = self._get_file_info(item)
-                
-                if item.is_dir():
-                    name_str = f"**{item.name}/**"
-                else:
-                    name_str = item.name
-                
-                if info:
-                    name_str = f"{name_str} {info}"
-                
-                lines.append(f"{indent}- {name_str}")
-                
-                if item.is_dir():
-                    resolved = self._safe_resolve(item)
-                    if resolved:
-                        self._visited_paths.add(resolved)
-                        stack.append((item, indent + "  "))
+            if item.is_dir():
+                name_str = f"**{item.name}/**"
+            else:
+                name_str = item.name
+            
+            if info:
+                name_str = f"{name_str} {info}"
+            
+            lines.append(f"{indent}- {name_str}")
+            
+            if item.is_dir():
+                resolved = self._safe_resolve(item)
+                if resolved:
+                    self._visited_paths.add(resolved)
+                    
+                    children = self._get_sorted_children(item)
+                    if children:
+                        new_indent = indent + "  "
+                        
+                        for i in range(len(children) - 1, -1, -1):
+                            stack.append((children[i], new_indent))
         
         return "\n".join(lines)
     
@@ -329,7 +351,7 @@ Examples:
   # Disable default excludes, use only custom excludes
   python dir_tree.py /path/to/directory --no-default -e "*.pyc"
   
-  # Follow symbolic links (with cycle protection)
+  # Follow symbolic links (with automatic cycle detection)
   python dir_tree.py /path/to/directory -l
         """
     )

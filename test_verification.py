@@ -405,28 +405,51 @@ class DirectoryTreeTester:
         )
     
     def test_size_flag(self) -> TestResult:
-        """Test -s flag shows size information."""
-        test_name = "Size Display (-s flag)"
+        """Test -s flag shows size AND doesn't hide nested items (critical bug fix test)."""
+        test_name = "Size Display (-s flag) with Integrity Check"
         
-        returncode, stdout, stderr = self.run_command([
-            str(self.test_dir),
+        returncode_no_size, stdout_no_size, _ = self.run_command([
+            str(self.test_dir / "src"),
             "-f", "text",
-            "-s"
+            "--no-default"
         ])
         
-        if returncode != 0:
-            return TestResult(test_name, False, f"Command failed", {"stderr": stderr})
+        returncode_with_size, stdout_with_size, stderr_with_size = self.run_command([
+            str(self.test_dir / "src"),
+            "-f", "text",
+            "-s",
+            "--no-default"
+        ])
+        
+        if returncode_no_size != 0 or returncode_with_size != 0:
+            return TestResult(test_name, False, "Command failed", {"stderr": stderr_with_size})
+        
+        items_no_size = TextTreeParser.parse(stdout_no_size)
+        items_with_size = TextTreeParser.parse(stdout_with_size)
+        
+        count_no_size = len(items_no_size)
+        count_with_size = len(items_with_size)
         
         size_pattern = re.compile(r'\[\d+(\.\d+)?\s+(B|KB|MB|GB|TB)\]')
-        has_size = size_pattern.search(stdout) is not None
+        has_size = size_pattern.search(stdout_with_size) is not None
         
-        passed = has_size
+        has_nested_no_size = any("helper.py" in name for name, _ in items_no_size)
+        has_nested_with_size = any("helper.py" in name for name, _ in items_with_size)
+        
+        counts_match = abs(count_no_size - count_with_size) <= 1
+        
+        passed = has_size and counts_match and has_nested_with_size
         
         return TestResult(
             test_name=test_name,
             passed=passed,
-            message="Size info displayed" if passed else "Size info not found",
-            details={}
+            message=f"With -s: {count_with_size} items, Without -s: {count_no_size} items" if passed else "MISMATCH: -s flag may be hiding items!",
+            details={
+                "count_without_size": count_no_size,
+                "count_with_size": count_with_size,
+                "has_size_info": has_size,
+                "has_nested_with_size": has_nested_with_size
+            }
         )
     
     def test_mtime_flag(self) -> TestResult:
@@ -660,7 +683,7 @@ class DirectoryTreeTester:
         
         items = TextTreeParser.parse(stdout)
         
-        passed = elapsed < 10.0 and len(items) > 5000
+        passed = elapsed < 30.0 and len(items) > 49900
         
         return TestResult(
             test_name=test_name,
